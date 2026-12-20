@@ -81,6 +81,8 @@ flowchart LR
 
 ## Run it (Windows)
 
+Requires Python 3.11 or newer (tested on Python 3.12, Windows 11).
+
 ```bat
 git clone https://github.com/RajolKumar2003/trade-surveillance-ai.git
 cd trade-surveillance-ai
