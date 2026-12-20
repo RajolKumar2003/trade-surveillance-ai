@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade Surveillance</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --ink:#111827; --muted:#6b7280; --line:#e5e7eb; --red:#b91c1c; --amber:#b45309; --green:#15803d; --blue:#1d4ed8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; flex:1; }
+  .pill { font-size:12px; padding:3px 9px; border-radius:999px; background:#eef2ff; color:var(--blue); }
+  #ticker { font-variant-numeric:tabular-nums; font-size:13px; }
+  #ticker b { font-size:14px; }
+  .wrap { max-width:1400px; margin:auto; padding:16px; display:grid; gap:16px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .kpi .v { font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .kpi .l { color:var(--muted); font-size:12px; }
+  .grid { display:grid; grid-template-columns:minmax(380px, 5fr) 7fr; gap:16px; align-items:start; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  tr.row { cursor:pointer; }
+  tr.row:hover, tr.row.active { background:#f9fafb; }
+  .risk { font-weight:650; }
+  .hi { color:var(--red); } .mid { color:var(--amber); } .lo { color:var(--muted); }
+  .bar { height:6px; border-radius:3px; background:var(--line); overflow:hidden; width:70px; display:inline-block; vertical-align:middle; margin-left:6px; }
+  .bar i { display:block; height:100%; background:var(--red); }
+  h2 { font-size:15px; margin:0 0 10px; }
+  h3 { font-size:13px; margin:16px 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .tabs button, .btn { font:inherit; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  .tabs button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btn.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btn.good { background:var(--red); color:#fff; border-color:var(--red); }
+  .btn.ok { background:#fff; color:var(--green); border-color:var(--green); }
+  .hit { padding:8px 10px; border-left:3px solid var(--red); background:#fef2f2; margin:6px 0; border-radius:4px; }
+  .hit small { color:var(--muted); display:block; }
+  .feat { display:inline-block; margin:3px 6px 3px 0; padding:3px 8px; border-radius:6px; background:#f3f4f6; font-size:12px; }
+  .timeline { max-height:260px; overflow-y:auto; font-size:12px; }
+  .timeline td { padding:4px 6px; }
+  .report { background:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .report ul { margin:6px 0; padding-left:18px; }
+  .muted { color:var(--muted); }
+  .empty { color:var(--muted); padding:30px; text-align:center; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  .scroll { max-height:62vh; overflow-y:auto; }
+  @media (max-width: 900px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trade Surveillance · analyst dashboard</h1>
+  <span id="ticker" class="muted">Connecting to live market feed…</span>
+  <span id="mode" class="pill">…</span>
+</header>
+<div class="wrap">
+  <div class="cards" id="kpis"></div>
+
+  <div class="card">
+    <h2>How well does each layer detect abuse? <span class="muted" style="font-weight:400">(offline evaluation on unseen simulated periods)</span></h2>
+    <div id="evaluation" class="muted">Run <code>python -m surveillance.evaluate</code> to fill this table.</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div class="tabs"><button id="tOpen" class="on">Open alerts</button> <button id="tRev">Reviewed</button></div>
+        <button class="btn primary" id="retrain" title="Re-weight rules using your confirm/dismiss decisions">Learn from feedback</button>
+      </div>
+      <div class="scroll"><table><thead><tr><th>Account</th><th>Risk</th><th>Top signal</th></tr></thead><tbody id="alerts"></tbody></table></div>
+    </div>
+    <div class="card" id="detail"><div class="empty">Select an alert to investigate</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Detection rules</h2>
+    <table><thead><tr><th>Rule</th><th>Description</th><th>Severity</th><th>Learned weight</th></tr></thead><tbody id="rules"></tbody></table>
+    <p id="retrainResult" class="muted"></p>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cls = (r) => (r >= 0.75 ? "hi" : r >= 0.55 ? "mid" : "lo");
+const pct = (x) => (x === null || x === undefined ? "–" : Math.round(x * 100) + "%");
+let tab = "open", current = null;
+
+async function api(p, o = {}) { const r = await fetch(p, { headers: { "Content-Type": "application/json" }, ...o }); if (!r.ok) throw new Error(await r.text()); return r.json(); }
+
+async function loadSummary() {
+  const s = await api("/api/summary");
+  $("mode").textContent = s.llm ? `LLM reports: ${s.model}` : "Template reports (no API key)";
+  $("kpis").innerHTML = [
+    ["Accounts monitored", s.accounts], ["Events (14 days)", s.events.toLocaleString()], ["Open + reviewed alerts", s.alerts],
+    ["Reviewed by analyst", s.reviewed], ["Confirmed abuse", s.confirmed], ["Precision of reviewed", pct(s.reviewed_precision)],
+  ].map(([l, v]) => `<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  if (s.evaluation) {
+    const keys = [["rules_only", "Rules only"], ["ml_only", "Isolation Forest only"], ["combined", "Rules + ML"], ["combined_after_feedback", "Rules + ML + analyst feedback"]];
+    const avg = (k, m) => s.evaluation.reduce((a, r) => a + r[k][m], 0) / s.evaluation.length;
+    $("evaluation").innerHTML = `<table><thead><tr><th>Layer</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead><tbody>${
+      keys.map(([k, n]) => `<tr><td>${n}</td><td>${pct(avg(k, "precision"))}</td><td>${pct(avg(k, "recall"))}</td><td><b>${avg(k, "f1").toFixed(3)}</b></td></tr>`).join("")
+    }</tbody></table><p class="muted">Average of ${s.evaluation.length} train/test splits. Precision = share of alerts that are real abuse. Recall = share of abusers caught.</p>`;
+  }
+}
+
+async function loadAlerts() {
+  const rows = await api(`/api/alerts?status=${tab}`);
+  $("alerts").innerHTML = rows.length ? rows.map((a) => `
+    <tr class="row ${current === a.account_id ? "active" : ""}" data-id="${a.account_id}">
+      <td><b>${a.account_id}</b>${a.verdict ? `<br><small class="${a.verdict === "true_positive" ? "hi" : "muted"}">${a.verdict.replace("_", " ")}</small>` : ""}</td>
+      <td class="risk ${cls(a.risk)}">${a.risk.toFixed(2)}<span class="bar"><i style="width:${a.risk * 100}%"></i></span></td>
+      <td>${esc(a.top_signal)}${a.n_rules > 1 ? ` <span class="muted">+${a.n_rules - 1} more</span>` : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="3" class="empty">No ${tab} alerts</td></tr>`;
+  document.querySelectorAll("tr.row").forEach((tr) => (tr.onclick = () => openAccount(tr.dataset.id)));
+}
+
+async function loadRules() {
+  const rules = await api("/api/rules");
+  $("rules").innerHTML = rules.map((r) => `<tr><td><b>${r.id}</b></td><td>${esc(r.description)}</td><td>${r.severity}</td><td class="${r.weight < 1 ? "mid" : ""}">${r.weight}</td></tr>`).join("");
+}
+
+function fmtTs(t) { return `day ${Math.floor(t / 1440) + 1} ${String(Math.floor((t % 1440) / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; }
+
+function renderReport(r) {
+  if (!r) return `<p class="muted">No report yet.</p>`;
+  return `<div class="report">
+    <div><b>${esc(r.typology).replace(/_/g, " ")}</b> · suggested action: <b>${esc(r.recommended_action).replace(/_/g, " ")}</b> · confidence ${esc(r.confidence)}</div>
+    <p>${esc(r.summary)}</p>
+    <ul>${(r.key_evidence || []).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>
+    ${r.innocent_explanation ? `<p class="muted"><b>Innocent explanation:</b> ${esc(r.innocent_explanation)}</p>` : ""}
+    <p class="muted" style="font-size:12px">Written by ${esc(r.generated_by)}${r.fallback_reason ? ` · ${esc(r.fallback_reason)}` : ""}. The analyst makes the decision.</p>
+  </div>`;
+}
+
+async function openAccount(id) {
+  current = id;
+  const d = await api(`/api/accounts/${id}`);
+  const s = d.scores;
+  const facts = [
+    ["Deposits", s.deposit_total], ["Withdrawals", s.withdrawal_total], ["Trades", s.n_trades], ["Turnover", Math.round(s.turnover)],
+    ["Net P&L", Math.round(s.net_pnl)], ["Win rate", pct(s.win_rate)], ["Countries", s.n_countries], ["Devices", s.n_devices],
+    ["Accounts on device", s.accounts_on_device], ["Mirrored trades", s.mirrored_trades],
+  ];
+  $("detail").innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:baseline">
+      <h2>Account ${id}</h2>
+      <div class="risk ${cls(s.risk)}" style="font-size:20px">risk ${s.risk.toFixed(2)}</div>
+    </div>
+    <div class="muted">rules ${s.rule_score.toFixed(2)} · anomaly model ${s.ml_score.toFixed(2)}</div>
+    <div style="margin-top:8px">${facts.map(([l, v]) => `<span class="feat">${l}: <b>${v ?? "–"}</b></span>`).join("")}</div>
+    <h3>Rule hits</h3>
+    ${s.rule_hits.length ? s.rule_hits.map((h) => `<div class="hit"><b>${h.rule}</b> <small>${esc(h.evidence)} · severity ${h.severity}</small></div>`).join("") : '<p class="muted">No rule fired.</p>'}
+    <h3>What the anomaly model found unusual</h3>
+    ${s.ml_top_features.map((f) => `<span class="feat">${f.feature} <b>${f.z > 0 ? "+" : ""}${f.z}σ</b></span>`).join("")}
+    <h3>Investigation report</h3>
+    <div id="report">${renderReport(d.report)}</div>
+    <p><button class="btn" id="genReport">${d.report ? "Regenerate" : "Generate"} report</button></p>
+    <h3>Decision</h3>
+    ${d.feedback ? `<p>Marked as <b>${d.feedback.verdict.replace("_", " ")}</b>.</p>` : ""}
+    <p><button class="btn good" id="tp">Confirm abuse</button> <button class="btn ok" id="fp">Dismiss (false positive)</button></p>
+    <h3>Event timeline (${d.events.length})</h3>
+    <div class="timeline"><table>${d.events.slice(-80).reverse().map((e) => `<tr><td class="muted">${fmtTs(e.ts)}</td><td>${e.type}</td><td>${e.type === "trade" ? `${e.symbol} ${e.direction} ${e.duration_ticks}t stake ${e.amount} → ${e.pnl > 0 ? "+" : ""}${e.pnl}` : e.amount ? `${e.amount} ${e.method || ""}` : ""}</td><td class="muted">${e.country} · ${e.device}</td></tr>`).join("")}</table></div>
+    <details style="margin-top:10px"><summary>Simulation ground truth (hidden from a real analyst)</summary><p>${esc(d.simulation_label)}</p></details>`;
+  $("genReport").onclick = async () => { $("report").innerHTML = '<p class="muted">Writing report…</p>'; $("report").innerHTML = renderReport(await api(`/api/accounts/${id}/report`, { method: "POST" })); };
+  const decide = async (v) => { await api(`/api/accounts/${id}/feedback`, { method: "POST", body: JSON.stringify({ verdict: v }) }); await Promise.all([loadAlerts(), loadSummary()]); openAccount(id); };
+  $("tp").onclick = () => decide("true_positive");
+  $("fp").onclick = () => decide("false_positive");
+  loadAlerts();
+}
+
+$("tOpen").onclick = () => { tab = "open"; $("tOpen").classList.add("on"); $("tRev").classList.remove("on"); loadAlerts(); };
+$("tRev").onclick = () => { tab = "reviewed"; $("tRev").classList.add("on"); $("tOpen").classList.remove("on"); loadAlerts(); };
+$("retrain").onclick = async () => {
+  const r = await api("/api/retrain", { method: "POST" });
+  const changed = Object.entries(r.rules || {}).map(([k, v]) => `${k}: precision ${pct(v.precision)} on ${v.reviewed} reviews → weight ${v.new_weight}`);
+  $("retrainResult").innerHTML = r.message ? r.message : `Learned from ${r.reviewed} decisions. Alerts ${r.alerts_before} → ${r.alerts_after}.<br>${changed.map(esc).join("<br>") || "Not enough reviews per rule yet (need 3)."}`;
+  await Promise.all([loadAlerts(), loadRules(), loadSummary()]);
+};
+
+// Live market ticker straight from Deriv's public WebSocket API (no login needed).
+function ticker() {
+  try {
+    const ws = new WebSocket("wss://ws.derivws.com/websockets/v3?app_id=1089");
+    let last = null;
+    ws.onopen = () => ws.send(JSON.stringify({ ticks: "R_100", subscribe: 1 }));
+    ws.onmessage = (m) => {
+      const d = JSON.parse(m.data);
+      if (!d.tick) return;
+      const q = d.tick.quote, dir = last === null ? "" : q > last ? "▲" : q < last ? "▼" : "";
+      last = q;
+      $("ticker").innerHTML = `Live · Volatility 100 Index <b>${q.toFixed(2)}</b> ${dir} <span class="muted">(Deriv public API)</span>`;
+    };
+    ws.onerror = ws.onclose = () => { $("ticker").textContent = "Live feed unavailable"; };
+  } catch { $("ticker").textContent = "Live feed unavailable"; }
+}
+
+loadSummary(); loadAlerts(); loadRules(); ticker();
+</script>
+</body>
+</html>
