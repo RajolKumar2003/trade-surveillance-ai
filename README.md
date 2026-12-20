@@ -75,7 +75,9 @@ flowchart LR
 1. **The first evaluation was too good to be true.** The first simulator produced 100% precision and recall: abusers were extreme and every innocent account was boring. I added realistic noise (travellers, families sharing a device, quitters, password resetters, lucky traders) and made abusers vary their behaviour. Rule precision dropped to ~46%, which matches how noisy rules are in practice.
 2. **Busy traders were flagged as colluders.** The mirrored-trade rule counted opposite trades with *any* account. Heavy traders with the common 1.00 stake randomly matched strangers, producing 7 false positives per run. Counting only matches with the **same partner** account fixed it.
 3. **Learning the alert threshold from feedback backfired.** I first also learned the threshold from reviewed alerts. But reviewed alerts are mostly the top-ranked ones (mostly real abuse), so it chose a threshold far too low and false positives on new data doubled. The threshold now stays a setting (it's really a question of how many alerts analysts can handle), and the reviewer sample includes random borderline alerts, not just the top ones.
-4. **Report typology picked the wrong label.** The template used the single strongest rule, so a bonus-abuse ring was labelled "money laundering" because the in-and-out rule had the highest severity. It now sums rule severities per typology.
+4. **The template report picked the wrong label.** The template used the single strongest rule, so a bonus-abuse ring was labelled "money laundering" because the in-and-out rule had the highest severity. It now sums rule severities per typology.
+5. **The LLM makes the same kind of labelling mistake.** With `openai/gpt-oss-120b` on Groq, reports for the top 3 alerts all passed the validator (no invented numbers, valid labels), but for 2 bonus-abuse ring accounts the model chose "money laundering" instead of "multi-accounting", and once described "a device used by 5 accounts" as "shared with five other accounts". The validator checks numbers and labels, not meaning, which is why the report only suggests and the analyst decides. A next step is to pass the rule-based typology vote to the model as a hint and log how often the analyst overrides it.
+6. **The configured model had been retired.** Groq retired `llama-3.3-70b-versatile`; calls returned `model_not_found` and the system fell back to template reports, as designed. The default is now `openai/gpt-oss-120b`.
 
 ## Run it (Windows)
 
@@ -87,7 +89,7 @@ run.bat
 
 Open http://127.0.0.1:8000. The first start simulates 14 days of activity (about 10 seconds).
 
-Add a free Groq key to `.env` (`LLM_API_KEY=...`) to get LLM-written reports; without it, template reports are used.
+Add a free Groq key to `.env` (`LLM_API_KEY=...`) to get LLM-written reports (default model `openai/gpt-oss-120b`; change `LLM_MODEL` if your provider retires it). Without a key, template reports are used.
 
 Other commands:
 
